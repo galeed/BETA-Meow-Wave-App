@@ -106,3 +106,121 @@ canvas { width: 100%; height: 240px; background: var(--surface); border: 1px sol
   padding: 0.3rem 0.6rem;
   font-size: 0.75rem;
 }
+
+/* === Panel de medidor === */
+.meter-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.meter-panel h3 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+.meter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.meter-item {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.meter-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.meter-value {
+  font-family: monospace;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.meter-value.clipping { color: var(--danger); animation: pulse 0.5s infinite; }
+.meter-value.ok { color: var(--success); }
+.meter-bars { display: flex; flex-direction: column; gap: 0.5rem; }
+.meter-bar-row { display: flex; align-items: center; gap: 0.75rem; }
+.meter-bar-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+  min-width: 50px;
+}
+.meter-bar {
+  flex: 1;
+  height: 12px;
+  background: var(--surface2);
+  border-radius: 6px;
+  overflow: hidden;
+  position: relative;
+}
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2ecc71 0%, #2ecc71 60%, #f1c40f 80%, #e74c3c 100%);
+  transition: width 0.08s linear;
+  border-radius: 6px;
+}
+
+/* === Panel de referencia === */
+.reference-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.reference-panel h3 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+.reference-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.reference-info {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: var(--text);
+  margin-bottom: 0.75rem;
+  white-space: pre-line;
+  line-height: 1.6;
+}
+.reference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Panel de normalización dentro de Volumen */
+.normalize-section {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin-top: 0.75rem;
+}
+.normalize-section h5 {
+  font-size: 0.8rem;
+  color: var(--accent);
+  margin-bottom: 0.5rem;
+}
