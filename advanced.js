@@ -96,3 +96,76 @@ export async function convolutionReverb(buffer, {
 
   return offline.startRendering();
 }
+
+// ============================================================
+// DISTORSIONES (waveshaping)
+// ============================================================
+
+// Funciones de transferencia (curvas de distorsión)
+const transferFunctions = {
+  // Soft clip (suave, cálido)
+  softClip: (x, drive) => Math.tanh(x * drive),
+
+  // Hard clip (duro, agresivo)
+  hardClip: (x, drive) => Math.max(-1, Math.min(1, x * drive)),
+
+  // Overdrive (Audition "Smooth Overdrive")
+  smoothOverdrive: (x, drive) => {
+    const k = drive * 4;
+    return (1 + k) * x / (1 + k * Math.abs(x));
+  },
+
+  // Garage Fuzz (más "punk")
+  garageFuzz: (x, drive) => {
+    const y = x * drive;
+    return Math.sign(y) * (1 - Math.exp(-Math.abs(y)));
+  },
+
+  // Straight Fuzz (efecto pedal)
+  straightFuzz: (x, drive) => {
+    const y = x * drive;
+    return Math.sign(y) * Math.pow(Math.abs(y), 0.6);
+  },
+
+  // Wavefolder (pliegue de onda)
+  waveFolder: (x, drive) => {
+    let y = x * drive;
+    // Plegar valores fuera de [-1, 1]
+    while (y > 1) y = 2 - y;
+    while (y < -1) y = -2 - y;
+    return y;
+  },
+
+  // Bitcrusher (reducción de resolución)
+  bitCrusher: (x, bits = 8) => {
+    const levels = Math.pow(2, bits);
+    return Math.round(x * levels) / levels;
+  },
+};
+
+export function distortion(buffer, {
+  type = 'softClip',   // softClip | hardClip | smoothOverdrive | garageFuzz | straightFuzz | waveFolder | bitCrusher
+  drive = 5.0,         // cantidad de distorsión
+  mix = 1.0,           // mezcla seco/mojado
+  outputGain = 0.8,    // compensación de volumen
+} = {}) {
+  const ctx = getCtx();
+  const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+  const fn = transferFunctions[type] || transferFunctions.softClip;
+
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const src = buffer.getChannelData(ch);
+    const dst = out.getChannelData(ch);
+    for (let i = 0; i < src.length; i++) {
+      const x = src[i];
+      let y;
+      if (type === 'bitCrusher') {
+        y = fn(x, Math.max(2, Math.round(drive)));
+      } else {
+        y = fn(x, drive);
+      }
+      dst[i] = (x * (1 - mix) + y * mix) * outputGain;
+    }
+  }
+  return out;
+}
