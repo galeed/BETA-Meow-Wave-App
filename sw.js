@@ -1,8 +1,9 @@
-const CACHE = 'meow-wave-v1';
+const CACHE = 'meow-wave-v2';
 const SHELL = [
   './', './index.html', './styles.css', './app.js',
-  './effects.js', './codecs.js', './manifest.webmanifest',
-  './icon-192.png', './icon-512.png',
+  './effects.js', './codecs.js', './advanced.js', './multitrack.js',
+  './meter.js',
+  './manifest.webmanifest', './icon-192.png', './icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
