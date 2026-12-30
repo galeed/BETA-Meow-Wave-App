@@ -654,6 +654,68 @@ updateUIState();
 btnUndo.addEventListener('click', undo);
 btnRedo.addEventListener('click', redo);
 
+// ============================================================
+// ATAJOS DE TECLADO
+// ============================================================
+document.addEventListener('keydown', (e) => {
+  // Ignorar si el foco está en un input/select/textarea
+  const tag = e.target.tagName;
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
+
+  const ctrl = e.ctrlKey || e.metaKey;
+
+  // Espacio: Reproducir / Pausar
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (audioBuffer) btnPlay.click();
+  }
+
+  // Ctrl+Z: Deshacer
+  if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+    e.preventDefault();
+    undo();
+  }
+
+  // Ctrl+Y o Ctrl+Shift+Z: Rehacer
+  if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')) {
+    e.preventDefault();
+    redo();
+  }
+
+  // Ctrl+S: Exportar
+  if (ctrl && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (!btnExport.disabled) btnExport.click();
+  }
+
+  // Supr: Eliminar selección (cortar)
+  if (e.key === 'Delete' && hasSelection()) {
+    e.preventDefault();
+    // Reutiliza la lógica de cortar
+    const sr = audioBuffer.sampleRate;
+    const startSample = Math.floor(selection.start * sr);
+    const endSample = Math.floor(selection.end * sr);
+    const newLength = audioBuffer.length - (endSample - startSample);
+    const newBuffer = audioCtx.createBuffer(audioBuffer.numberOfChannels, newLength, sr);
+    for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
+      const oldData = audioBuffer.getChannelData(ch);
+      const newData = newBuffer.getChannelData(ch);
+      newData.set(oldData.subarray(0, startSample), 0);
+      newData.set(oldData.subarray(endSample), startSample);
+    }
+    audioBuffer = newBuffer;
+    selection = { start: 0, end: 0 };
+    pushHistory(audioBuffer);
+    refreshAfterBufferChange();
+  }
+
+  // Ctrl+O: Abrir archivo
+  if (ctrl && e.key.toLowerCase() === 'o') {
+    e.preventDefault();
+    fileInput.click();
+  }
+});
+
 // Service Worker
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
