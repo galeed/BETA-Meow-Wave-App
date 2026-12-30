@@ -169,3 +169,80 @@ export function distortion(buffer, {
   }
   return out;
 }
+
+// ============================================================
+// CREACIÓN DE ORIGINALES (cadenas de efectos por medio destino)
+// ============================================================
+
+const ORIGINAL_PRESETS = {
+  radio: {
+    label: 'Radio (voz hablada, máxima inteligibilidad)',
+    chain: [
+      { effect: 'highpass', params: { frequency: 80, Q: 0.707 } },
+      { effect: 'compressor', params: { threshold: -18, ratio: 4, makeup: 3 } },
+      { effect: 'peakingEQ', params: { frequency: 2500, Q: 1.2, gain: 3 } },
+      { effect: 'lowpass', params: { frequency: 12000, Q: 0.707 } },
+      { effect: 'maximizeVolume', params: { targetPeak: 0.95 } },
+    ],
+  },
+  video: {
+    label: 'Vídeo (equilibrio voz/música, rango dinámico controlado)',
+    chain: [
+      { effect: 'highpass', params: { frequency: 40, Q: 0.707 } },
+      { effect: 'compressor', params: { threshold: -20, ratio: 3, makeup: 2 } },
+      { effect: 'peakingEQ', params: { frequency: 1000, Q: 1.0, gain: 1.5 } },
+      { effect: 'lowpass', params: { frequency: 16000, Q: 0.707 } },
+      { effect: 'maximizeVolume', params: { targetPeak: 0.9 } },
+    ],
+  },
+  cd: {
+    label: 'CD (máxima calidad, rango dinámico completo)',
+    chain: [
+      { effect: 'autoOffsetRemoval' },
+      { effect: 'maximizeVolume', params: { targetPeak: 0.98 } },
+    ],
+  },
+  web: {
+    label: 'Web (streaming, volumen consistente)',
+    chain: [
+      { effect: 'highpass', params: { frequency: 60, Q: 0.707 } },
+      { effect: 'compressor', params: { threshold: -24, ratio: 6, makeup: 4 } },
+      { effect: 'loudness', params: { targetLufs: -16 } },
+      { effect: 'maximizeVolume', params: { targetPeak: 0.9 } },
+    ],
+  },
+};
+
+export async function createOriginals(buffer, { medium = 'radio' } = {}) {
+  const preset = ORIGINAL_PRESETS[medium];
+  if (!preset) throw new Error(`Medio no soportado: ${medium}`);
+
+  let result = buffer;
+  for (const step of preset.chain) {
+    result = await applyStep(result, step);
+  }
+  return result;
+}
+
+async function applyStep(buffer, { effect, params = {} }) {
+  // Importación dinámica para evitar dependencias circulares
+  const FX = await import('./effects.js');
+  switch (effect) {
+    case 'highpass':
+      return FX.biquadFilter(buffer, { type: 'highpass', ...params });
+    case 'lowpass':
+      return FX.biquadFilter(buffer, { type: 'lowpass', ...params });
+    case 'peakingEQ':
+      return FX.biquadFilter(buffer, { type: 'peaking', ...params });
+    case 'compressor':
+      return FX.dynamics(buffer, params);
+    case 'autoOffsetRemoval':
+      return FX.autoOffsetRemoval(buffer);
+    case 'maximizeVolume':
+      return FX.maximizeVolume(buffer, params);
+    case 'loudness':
+      return FX.loudness(buffer, params);
+    default:
+      return buffer;
+  }
+}
