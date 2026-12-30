@@ -14,10 +14,9 @@
     <h1>🐱 Meow Wave App</h1>
     <div class="toolbar">
       <button id="btnRecord" class="primary">● Grabar</button>
-      <label class="file-btn">
-        📂 Importar audio
-        <input type="file" id="fileInput" accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg" hidden>
-      </label>
+      <!-- ✅ FIX: label con for + input display:none -->
+      <label for="fileInput" class="file-btn">📂 Importar audio</label>
+      <input type="file" id="fileInput" accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg" style="display:none">
       <button id="btnPlay" disabled>▶ Reproducir</button>
       <button id="btnStop" disabled>■ Detener</button>
       <button id="btnUndo" disabled>↶ Deshacer</button>
@@ -26,16 +25,60 @@
   </header>
 
   <main>
-    <!-- 1) Forma de onda -->
+    <!-- Forma de onda -->
     <canvas id="waveform" width="1400" height="240"></canvas>
 
-    <!-- 2) Barra de estado -->
+    <!-- Barra de estado -->
     <div class="status-bar">
       <span id="timeDisplay">00:00.00 / 00:00.00</span>
       <span id="selectionInfo">Selección: ninguna</span>
     </div>
 
-    <!-- ✅ NUEVO: Panel multipista (va AQUÍ, entre status-bar y tabs) -->
+    <!-- ✅ NUEVO: Panel de medidor -->
+    <section class="meter-panel">
+      <h3>📊 Medidor</h3>
+      <div class="meter-grid">
+        <div class="meter-item">
+          <span class="meter-label">Pico</span>
+          <span class="meter-value" id="meterPeak">-∞ dB</span>
+        </div>
+        <div class="meter-item">
+          <span class="meter-label">RMS</span>
+          <span class="meter-value" id="meterRms">-∞ dB</span>
+        </div>
+        <div class="meter-item">
+          <span class="meter-label">LUFS (integrado)</span>
+          <span class="meter-value" id="meterLufs">-∞ LUFS</span>
+        </div>
+      </div>
+      <div class="meter-bars">
+        <div class="meter-bar-row">
+          <span class="meter-bar-label">Pico</span>
+          <div class="meter-bar"><div id="meterPeakBar" class="meter-fill"></div></div>
+        </div>
+        <div class="meter-bar-row">
+          <span class="meter-bar-label">LUFS</span>
+          <div class="meter-bar"><div id="meterLufsBar" class="meter-fill"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ✅ NUEVO: Panel de audio de referencia -->
+    <section class="reference-panel">
+      <h3>🎯 Audio de referencia</h3>
+      <div class="reference-controls">
+        <label for="referenceInput" class="file-btn">📂 Subir referencia</label>
+        <input type="file" id="referenceInput" accept="audio/*" style="display:none">
+        <button id="btnClearReference" class="effect-btn" disabled>✖ Quitar referencia</button>
+      </div>
+      <div id="referenceInfo" class="reference-info">Sin referencia cargada</div>
+      <div class="reference-actions">
+        <button id="btnMatchRefPeak" class="effect-btn" disabled>Igualar pico a referencia</button>
+        <button id="btnMatchRefLufs" class="effect-btn" disabled>Igualar LUFS a referencia</button>
+      </div>
+    </section>
+
+    <!-- Panel multipista -->
     <section class="tracks-panel">
       <div class="tracks-header">
         <h3>🎚️ Pistas</h3>
@@ -47,7 +90,7 @@
       <div id="tracksList"></div>
     </section>
 
-    <!-- 3) Pestañas de efectos -->
+    <!-- Pestañas de efectos -->
     <nav class="tabs">
       <button data-tab="doppler" class="tab active">Doppler</button>
       <button data-tab="dynamics" class="tab">Dynamics</button>
@@ -57,16 +100,14 @@
       <button data-tab="flanger" class="tab">Flanger</button>
       <button data-tab="stereo" class="tab">Estéreo</button>
       <button data-tab="volume" class="tab">Volumen</button>
-      <!-- ✅ NUEVAS pestañas (los 3 botones van AQUÍ) -->
       <button data-tab="reverb" class="tab">Reverb</button>
       <button data-tab="distortion" class="tab">Distorsión</button>
       <button data-tab="originals" class="tab">Creación de originales</button>
     </nav>
 
-    <!-- 4) Panel de efectos: su contenido lo inyecta app.js, NO poner nada aquí -->
     <section id="effectsPanel" class="effects-panel"></section>
 
-    <!-- 5) Sección de exportación -->
+    <!-- Exportación -->
     <section class="export-section">
       <h3>Exportar</h3>
       <div class="export-row">
@@ -98,11 +139,12 @@
     </section>
   </main>
 
-  <!-- ✅ NUEVOS scripts (el orden importa: app.js SIEMPRE al final) -->
+  <!-- Scripts (app.js SIEMPRE al final) -->
   <script src="./codecs.js" type="module"></script>
   <script src="./effects.js" type="module"></script>
   <script src="./advanced.js" type="module"></script>
   <script src="./multitrack.js" type="module"></script>
+  <script src="./meter.js" type="module"></script>
   <script src="./app.js" type="module"></script>
 </body>
 </html>
