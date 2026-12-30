@@ -2,54 +2,82 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1a1a2e">
-  <title>Web Audio Editor</title>
+  <title>Meow Wave App</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header>
-    <h1>🎵 Web Audio Editor</h1>
+    <h1>🐱 Meow Wave App</h1>
     <div class="toolbar">
       <button id="btnRecord" class="primary">● Grabar</button>
       <label class="file-btn">
-        📂 Cargar audio
-        <input type="file" id="fileInput" accept="audio/*" hidden>
+        📂 Importar audio
+        <input type="file" id="fileInput" accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg" hidden>
       </label>
       <button id="btnPlay" disabled>▶ Reproducir</button>
       <button id="btnStop" disabled>■ Detener</button>
+      <button id="btnUndo" disabled>↶ Deshacer</button>
+      <button id="btnRedo" disabled>↷ Rehacer</button>
     </div>
   </header>
 
   <main>
-    <canvas id="waveform" width="1200" height="220"></canvas>
-    <div id="timeDisplay">00:00.00 / 00:00.00</div>
-    <div id="selectionInfo">Selección: ninguna</div>
+    <canvas id="waveform" width="1400" height="240"></canvas>
+    <div class="status-bar">
+      <span id="timeDisplay">00:00.00 / 00:00.00</span>
+      <span id="selectionInfo">Selección: ninguna</span>
+    </div>
 
-    <section class="tools">
-      <div class="tool-group">
-        <h3>Edición</h3>
-        <button id="btnCut" disabled>✂ Cortar selección</button>
-        <button id="btnSilence" disabled>🔇 Silenciar</button>
-        <button id="btnCrop" disabled>⬛ Recortar a selección</button>
-      </div>
-      <div class="tool-group">
-        <h3>Efectos</h3>
-        <button id="btnFadeIn" disabled>📈 Fundido entrada</button>
-        <button id="btnFadeOut" disabled>📉 Fundido salida</button>
-        <button id="btnNormalize" disabled>🔊 Normalizar</button>
-        <button id="btnEcho" disabled>🌀 Eco</button>
-      </div>
-      <div class="tool-group">
-        <h3>Exportar</h3>
-        <button id="btnExportWav" disabled>⬇ Descargar WAV</button>
+    <nav class="tabs">
+      <button data-tab="doppler" class="tab active">Doppler</button>
+      <button data-tab="dynamics" class="tab">Dynamics</button>
+      <button data-tab="echo" class="tab">Echo</button>
+      <button data-tab="compressor" class="tab">Compresor/Expansor</button>
+      <button data-tab="filter" class="tab">Filtros</button>
+      <button data-tab="flanger" class="tab">Flanger</button>
+      <button data-tab="stereo" class="tab">Estéreo</button>
+      <button data-tab="volume" class="tab">Volumen</button>
+    </nav>
+
+    <section id="effectsPanel" class="effects-panel"></section>
+
+    <section class="export-section">
+      <h3>Exportar</h3>
+      <div class="export-row">
+        <label>Formato:
+          <select id="exportFormat">
+            <option value="wav">WAV</option>
+            <option value="flac">FLAC</option>
+            <option value="mp3">MP3</option>
+            <option value="aac">AAC (M4A)</option>
+            <option value="ogg">OGG Vorbis</option>
+          </select>
+        </label>
+        <label>Frecuencia:
+          <select id="exportSampleRate">
+            <option value="44100">44.1 kHz</option>
+            <option value="48000">48 kHz</option>
+          </select>
+        </label>
+        <label>Bits / Bitrate:
+          <select id="exportBitDepth">
+            <option value="16">16 bits</option>
+            <option value="24">24 bits</option>
+            <option value="32f">32 bits float</option>
+          </select>
+        </label>
+        <button id="btnExport" disabled>⬇ Descargar</button>
         <button id="btnReset" disabled>↺ Reiniciar</button>
       </div>
     </section>
   </main>
 
+  <script src="./codecs.js" type="module"></script>
+  <script src="./effects.js" type="module"></script>
   <script src="./app.js" type="module"></script>
 </body>
 </html>
