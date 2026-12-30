@@ -1,52 +1,76 @@
 // ============================================================
 // Meow Wave App — Núcleo unificado
-// Multipista + historial por pista + atajos + PWA
+// Multipista + historial + atajos + medidor + referencia + PWA
 // ============================================================
 
 import * as FX from './effects.js';
 import { exportBuffer, importAudioFile } from './codecs.js';
 import { convolutionReverb, distortion, createOriginals } from './advanced.js';
 import { Track, mixTracks, saveProject, loadProject } from './multitrack.js';
+import {
+  measurePeakDb, measureRmsDb, measureIntegratedLufs,
+  normalizeToDb, normalizeToLufs, formatDb, formatLufs,
+} from './meter.js';
 
 // ---------- Estado global ----------
 let audioCtx = null;
-let audioBuffer = null;       // Referencia al buffer de la pista activa
-let tracks = [];              // Array de objetos Track
-let currentTrackId = null;    // ID de la pista activa
+let audioBuffer = null;
+let tracks = [];
+let currentTrackId = null;
 let sourceNode = null;
+let analyserNode = null;
 let selection = { start: 0, end: 0 };
 let isPlaying = false;
 let isRecording = false;
 let mediaRecorder = null;
 let recordedChunks = [];
 let rafId = null;
+let meterRafId = null;
+let mixedCache = null;
 
-let mixedCache = null;        // Cache del render multipista para exportación
+// Referencia
+let referenceBuffer = null;
+let referenceMetrics = null; // { peakDb, rmsDb, lufs }
 
 // ---------- DOM ----------
-const canvas           = document.getElementById('waveform');
-const ctx              = canvas.getContext('2d');
-const timeDisplay      = document.getElementById('timeDisplay');
-const selectionInfo    = document.getElementById('selectionInfo');
-const btnRecord        = document.getElementById('btnRecord');
-const btnPlay          = document.getElementById('btnPlay');
-const btnStop          = document.getElementById('btnStop');
-const btnUndo          = document.getElementById('btnUndo');
-const btnRedo          = document.getElementById('btnRedo');
-const btnExport        = document.getElementById('btnExport');
-const btnReset         = document.getElementById('btnReset');
-const fileInput        = document.getElementById('fileInput');
-const effectsPanel     = document.getElementById('effectsPanel');
-const exportFormat     = document.getElementById('exportFormat');
-const exportSampleRate = document.getElementById('exportSampleRate');
-const exportBitDepth   = document.getElementById('exportBitDepth');
+const $ = (id) => document.getElementById(id);
 
-// Panel multipista (nuevos en index.html)
-const btnAddTrack    = document.getElementById('btnAddTrack');
-const btnMixExport   = document.getElementById('btnMixExport');
-const btnSaveProject = document.getElementById('btnSaveProject');
-const btnLoadProject = document.getElementById('btnLoadProject');
-const tracksList     = document.getElementById('tracksList');
+const canvas           = $('waveform');
+const ctx              = canvas.getContext('2d');
+const timeDisplay      = $('timeDisplay');
+const selectionInfo    = $('selectionInfo');
+const btnRecord        = $('btnRecord');
+const btnPlay          = $('btnPlay');
+const btnStop          = $('btnStop');
+const btnUndo          = $('btnUndo');
+const btnRedo          = $('btnRedo');
+const btnExport        = $('btnExport');
+const btnReset         = $('btnReset');
+const fileInput        = $('fileInput');
+const effectsPanel     = $('effectsPanel');
+const exportFormat     = $('exportFormat');
+const exportSampleRate = $('exportSampleRate');
+const exportBitDepth   = $('exportBitDepth');
+
+const btnAddTrack    = $('btnAddTrack');
+const btnMixExport   = $('btnMixExport');
+const btnSaveProject = $('btnSaveProject');
+const btnLoadProject = $('btnLoadProject');
+const tracksList     = $('tracksList');
+
+// Medidor
+const meterPeak     = $('meterPeak');
+const meterRms      = $('meterRms');
+const meterLufs     = $('meterLufs');
+const meterPeakBar  = $('meterPeakBar');
+const meterLufsBar  = $('meterLufsBar');
+
+// Referencia
+const referenceInput     = $('referenceInput');
+const btnClearReference  = $('btnClearReference');
+const referenceInfo      = $('referenceInfo');
+const btnMatchRefPeak    = $('btnMatchRefPeak');
+const btnMatchRefLufs    = $('btnMatchRefLufs');
 
 // ============================================================
 // AudioContext
@@ -66,18 +90,16 @@ function getActiveTrack() {
 
 function createNewTrack(name, buffer = null) {
   const track = new Track({ name, buffer, volume: 1.0, pan: 0.0, muted: false, solo: false });
-  track._history = [];
-  track._historyIndex = -1;
+  track._history = buffer ? [buffer] : [];
+  track._historyIndex = buffer ? 0 : -1;
   tracks.push(track);
   return track;
 }
 
 function switchTrack(id) {
-  // Guardar buffer actual en la pista actual
   const current = getActiveTrack();
   if (current && audioBuffer) current.buffer = audioBuffer;
 
-  // Cargar nueva pista
   currentTrackId = id;
   const next = tracks.find(t => t.id === id);
   audioBuffer = next?.buffer || null;
@@ -88,15 +110,13 @@ function switchTrack(id) {
   updateSelectionInfo();
   updateUIState();
   renderTracksList();
+  updateStaticMeter();
 }
 
 function deleteTrack(id) {
   const idx = tracks.findIndex(t => t.id === id);
   if (idx === -1) return;
-  if (tracks.length === 1) {
-    alert('No se puede eliminar la última pista');
-    return;
-  }
+  if (tracks.length === 1) { alert('No se puede eliminar la última pista'); return; }
   tracks.splice(idx, 1);
   if (currentTrackId === id) {
     switchTrack(tracks[0].id);
@@ -116,7 +136,7 @@ async function getMixedBuffer() {
 }
 
 // ============================================================
-// Renderizado del panel de pistas
+// Panel de pistas
 // ============================================================
 function renderTracksList() {
   if (!tracksList) return;
@@ -138,7 +158,6 @@ function renderTracksList() {
     tracksList.appendChild(row);
   });
 
-  // Listeners
   tracksList.querySelectorAll('.track-name').forEach(el => {
     el.addEventListener('click', () => switchTrack(el.dataset.id));
   });
@@ -174,7 +193,7 @@ function renderTracksList() {
 }
 
 // ============================================================
-// Historial (por pista)
+// Historial por pista
 // ============================================================
 function pushHistory(buffer) {
   const track = getActiveTrack();
@@ -182,7 +201,6 @@ function pushHistory(buffer) {
   if (!track._history) track._history = [];
   if (typeof track._historyIndex !== 'number') track._historyIndex = -1;
 
-  // Truncar redo si se edita desde medio del historial
   if (track._historyIndex < track._history.length - 1) {
     track._history.splice(track._historyIndex + 1);
   }
@@ -209,6 +227,7 @@ function undo() {
   selection = { start: 0, end: 0 };
   refreshAfterBufferChange();
   invalidateMixCache();
+  updateStaticMeter();
 }
 
 function redo() {
@@ -220,25 +239,27 @@ function redo() {
   selection = { start: 0, end: 0 };
   refreshAfterBufferChange();
   invalidateMixCache();
+  updateStaticMeter();
 }
 
 // ============================================================
-// Importación de archivo
+// Importación de archivo (FIX: usa audioCtx compartido)
 // ============================================================
 fileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
-  if (!file) return;
+  if (!file) { console.warn('No file selected'); return; }
 
   try {
-    ensureAudioContext();
-    const buffer = await importAudioFile(file);
+    const sharedCtx = ensureAudioContext();
+    const buffer = await importAudioFile(file, sharedCtx);
 
-    if (tracks.length === 0) {
-      const track = createNewTrack(file.name.replace(/\.[^.]+$/, ''), buffer);
+    const trackName = file.name.replace(/\.[^.]+$/, '') || `Audio ${tracks.length + 1}`;
+    const track = createNewTrack(trackName, buffer);
+
+    if (tracks.length === 1) {
       currentTrackId = track.id;
       audioBuffer = buffer;
     } else {
-      const track = createNewTrack(file.name.replace(/\.[^.]+$/, ''), buffer);
       switchTrack(track.id);
     }
 
@@ -246,12 +267,13 @@ fileInput.addEventListener('change', async (e) => {
     refreshAfterBufferChange();
     renderTracksList();
     invalidateMixCache();
+    updateStaticMeter();
   } catch (err) {
-    alert('No se pudo decodificar el archivo: ' + err.message);
-    console.error(err);
+    console.error('Import error:', err);
+    alert(err.message || 'No se pudo importar el archivo.');
   }
 
-  fileInput.value = ''; // Permite reimportar el mismo archivo
+  fileInput.value = '';
 });
 
 function refreshAfterBufferChange() {
@@ -301,6 +323,7 @@ btnRecord.addEventListener('click', async () => {
         refreshAfterBufferChange();
         renderTracksList();
         invalidateMixCache();
+        updateStaticMeter();
       } catch (err) {
         alert('Error al procesar la grabación: ' + err.message);
       }
@@ -323,7 +346,7 @@ function stopRecording() {
 }
 
 // ============================================================
-// Reproducción (pista activa)
+// Reproducción (con AnalyserNode para medidor tiempo real)
 // ============================================================
 btnPlay.addEventListener('click', () => {
   if (!audioBuffer) return;
@@ -343,13 +366,23 @@ btnPlay.addEventListener('click', () => {
   const activeTrack = getActiveTrack();
   gain.gain.value = activeTrack?.volume ?? 1.0;
 
-  sourceNode.connect(gain).connect(audioCtx.destination);
+  // Analyser para el medidor en tiempo real
+  if (!analyserNode) {
+    analyserNode = audioCtx.createAnalyser();
+    analyserNode.fftSize = 2048;
+  }
+
+  sourceNode.connect(gain);
+  gain.connect(analyserNode);
+  analyserNode.connect(audioCtx.destination);
+
   sourceNode.start(0, start, duration);
 
   isPlaying = true;
   btnPlay.textContent = '⏸ Pausar';
   sourceNode.onended = () => { if (isPlaying) stopPlayback(); };
   animatePlayhead(start, duration);
+  startRealtimeMeter();
 });
 
 function stopPlayback() {
@@ -361,8 +394,10 @@ function stopPlayback() {
   isPlaying = false;
   btnPlay.textContent = '▶ Reproducir';
   if (rafId) cancelAnimationFrame(rafId);
+  if (meterRafId) cancelAnimationFrame(meterRafId);
   drawWaveform();
   updateTimeDisplay();
+  updateStaticMeter(); // restaurar valores estáticos
 }
 
 btnStop.addEventListener('click', stopPlayback);
@@ -381,7 +416,91 @@ function animatePlayhead(startSec, durationSec) {
 }
 
 // ============================================================
-// Dibujo de la forma de onda
+// Medidor en tiempo real durante reproducción
+// ============================================================
+function startRealtimeMeter() {
+  if (!analyserNode) return;
+  const dataArray = new Float32Array(analyserNode.fftSize);
+
+  function update() {
+    if (!isPlaying || !analyserNode) return;
+    analyserNode.getFloatTimeDomainData(dataArray);
+
+    let peak = 0, sum = 0;
+    for (let i = 0; i < dataArray.length; i++) {
+      const v = dataArray[i];
+      const a = Math.abs(v);
+      if (a > peak) peak = a;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / dataArray.length);
+
+    const peakDb = peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+    const rmsDb = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+    const lufsApprox = rms > 0 ? -0.691 + 10 * Math.log10(sum / dataArray.length) : -Infinity;
+
+    meterPeak.textContent = formatDb(peakDb);
+    meterRms.textContent = formatDb(rmsDb);
+    meterLufs.textContent = formatLufs(lufsApprox);
+
+    updateMeterBars(peakDb, lufsApprox);
+    updateMeterColor(peakDb);
+
+    meterRafId = requestAnimationFrame(update);
+  }
+  meterRafId = requestAnimationFrame(update);
+}
+
+// ============================================================
+// Medidor estático (tras edición / carga)
+// ============================================================
+let staticMeterTimeout = null;
+
+async function updateStaticMeter() {
+  if (staticMeterTimeout) clearTimeout(staticMeterTimeout);
+  staticMeterTimeout = setTimeout(async () => {
+    if (!audioBuffer) {
+      meterPeak.textContent = '-∞ dB';
+      meterRms.textContent = '-∞ dB';
+      meterLufs.textContent = '-∞ LUFS';
+      updateMeterBars(-Infinity, -Infinity);
+      return;
+    }
+    try {
+      const peakDb = measurePeakDb(audioBuffer);
+      const rmsDb = measureRmsDb(audioBuffer);
+      const lufs = await measureIntegratedLufs(audioBuffer);
+
+      meterPeak.textContent = formatDb(peakDb);
+      meterRms.textContent = formatDb(rmsDb);
+      meterLufs.textContent = formatLufs(lufs);
+
+      updateMeterBars(peakDb, lufs);
+      updateMeterColor(peakDb);
+    } catch (err) {
+      console.warn('Error midiendo audio:', err);
+    }
+  }, 200);
+}
+
+function updateMeterBars(peakDb, lufs) {
+  // Escala: -40 dB a 0 dB
+  const peakPct = isFinite(peakDb) ? Math.max(0, Math.min(100, ((peakDb + 40) / 40) * 100)) : 0;
+  // Escala LUFS: -40 a 0 LUFS
+  const lufsPct = isFinite(lufs) ? Math.max(0, Math.min(100, ((lufs + 40) / 40) * 100)) : 0;
+
+  if (meterPeakBar) meterPeakBar.style.width = peakPct + '%';
+  if (meterLufsBar) meterLufsBar.style.width = lufsPct + '%';
+}
+
+function updateMeterColor(peakDb) {
+  meterPeak.classList.remove('clipping', 'ok');
+  if (peakDb >= -0.1) meterPeak.classList.add('clipping');
+  else if (peakDb >= -6) meterPeak.classList.add('ok');
+}
+
+// ============================================================
+// Dibujo de la onda
 // ============================================================
 function drawWaveform(playheadSec = null) {
   const w = canvas.width, h = canvas.height;
@@ -440,7 +559,7 @@ function drawWaveform(playheadSec = null) {
 }
 
 // ============================================================
-// Selección sobre el canvas
+// Selección
 // ============================================================
 let isDragging = false;
 let dragStartX = 0;
@@ -488,6 +607,7 @@ async function applyEffectToCurrent(fn, params = {}) {
       pushHistory(audioBuffer);
       refreshAfterBufferChange();
       invalidateMixCache();
+      updateStaticMeter();
     }
   } catch (err) {
     alert('Error al aplicar efecto: ' + err.message);
@@ -496,20 +616,20 @@ async function applyEffectToCurrent(fn, params = {}) {
 }
 
 // ============================================================
-// Pestañas de efectos
+// Pestañas
 // ============================================================
 document.querySelectorAll('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.effect-group').forEach(g => g.classList.remove('active'));
     tab.classList.add('active');
-    const group = document.getElementById('fx-' + tab.dataset.tab);
+    const group = $('fx-' + tab.dataset.tab);
     if (group) group.classList.add('active');
   });
 });
 
 // ============================================================
-// Panel de efectos (inyectado dinámicamente)
+// Panel de efectos (template)
 // ============================================================
 function buildEffectsPanel() {
   effectsPanel.innerHTML = `
@@ -628,6 +748,18 @@ function buildEffectsPanel() {
         <button class="effect-btn" id="applyFadeOut">Fade Out</button>
         <button class="effect-btn" id="applyShapeVolume">Shape Volume</button>
       </div>
+      <!-- ✅ NUEVO: Normalización dB y LUFS -->
+      <div class="normalize-section">
+        <h5>Normalización</h5>
+        <div class="effect-row">
+          <label>Pico objetivo (dBFS): <input type="number" id="normPeakDb" value="-1" step="0.5" min="-40" max="0"></label>
+          <button class="effect-btn" id="applyNormDb">Normalizar pico a dB</button>
+        </div>
+        <div class="effect-row">
+          <label>LUFS objetivo: <input type="number" id="normLufs" value="-14" step="0.5" min="-40" max="0"></label>
+          <button class="effect-btn" id="applyNormLufs">Normalizar a LUFS</button>
+        </div>
+      </div>
     </div>
 
     <div id="fx-reverb" class="effect-group">
@@ -690,9 +822,6 @@ function buildEffectsPanel() {
 }
 
 function bindEffectButtons() {
-  const $ = (id) => document.getElementById(id);
-
-  // Doppler
   $('applyDoppler')?.addEventListener('click', () =>
     applyEffectToCurrent(FX.doppler, {
       rate: parseFloat($('dopplerRate').value),
@@ -700,7 +829,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Dynamics
   $('applyDynamics')?.addEventListener('click', () =>
     applyEffectToCurrent(FX.dynamics, {
       threshold: parseFloat($('dynThreshold').value),
@@ -708,7 +836,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Echo
   $('applyEcho')?.addEventListener('click', () =>
     applyEffectToCurrent(FX.echo, {
       delayTime: parseFloat($('echoDelay').value),
@@ -716,7 +843,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Compresor / Expansor
   $('applyCompressor')?.addEventListener('click', () =>
     applyEffectToCurrent(FX.compressorExpander, {
       mode: $('compMode').value,
@@ -725,7 +851,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Filtros
   $('applyAutoOffset')?.addEventListener('click', () => applyEffectToCurrent(FX.autoOffsetRemoval));
   $('applyPopClick')?.addEventListener('click', () => applyEffectToCurrent(FX.popClickRemoval));
   $('applySmoother')?.addEventListener('click', () => applyEffectToCurrent(FX.smoother, { amount: 0.5 }));
@@ -748,7 +873,6 @@ function bindEffectButtons() {
   $('applySilenceReduction')?.addEventListener('click', () => applyEffectToCurrent(FX.silenceReduction));
   $('applySpectrumFilter')?.addEventListener('click', () => applyEffectToCurrent(FX.spectrumFilter));
 
-  // Flanger
   $('applyFlanger')?.addEventListener('click', () =>
     applyEffectToCurrent(FX.flanger, {
       delay: parseFloat($('flangerDelay').value),
@@ -757,7 +881,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Estéreo
   $('applyChannelMixer')?.addEventListener('click', () => applyEffectToCurrent(FX.channelMixer));
   $('applyMaxMatch')?.addEventListener('click', () => applyEffectToCurrent(FX.maxMatch));
   $('applyReduceVocals')?.addEventListener('click', () => applyEffectToCurrent(FX.reduceVocals));
@@ -766,7 +889,6 @@ function bindEffectButtons() {
     applyEffectToCurrent(FX.pan, { pan: parseFloat($('panAmount').value) })
   );
 
-  // Volumen
   $('applyAutoGain')?.addEventListener('click', () => applyEffectToCurrent(FX.autoGain));
   $('applyMatchVolume')?.addEventListener('click', () => applyEffectToCurrent(FX.matchVolume));
   $('applyLoudness')?.addEventListener('click', () => applyEffectToCurrent(FX.loudness));
@@ -782,7 +904,14 @@ function bindEffectButtons() {
   );
   $('applyShapeVolume')?.addEventListener('click', () => applyEffectToCurrent(FX.shapeVolume));
 
-  // Reverb
+  // ✅ Normalización dB y LUFS
+  $('applyNormDb')?.addEventListener('click', () =>
+    applyEffectToCurrent(normalizeToDb, { targetDb: parseFloat($('normPeakDb').value) })
+  );
+  $('applyNormLufs')?.addEventListener('click', () =>
+    applyEffectToCurrent(normalizeToLufs, { targetLufs: parseFloat($('normLufs').value) })
+  );
+
   $('applyReverb')?.addEventListener('click', () =>
     applyEffectToCurrent(convolutionReverb, {
       room: $('reverbRoom').value,
@@ -791,7 +920,6 @@ function bindEffectButtons() {
     })
   );
 
-  // Distorsión
   $('applyDistortion')?.addEventListener('click', () =>
     applyEffectToCurrent(distortion, {
       type: $('distType').value,
@@ -800,13 +928,74 @@ function bindEffectButtons() {
     })
   );
 
-  // Creación de originales
   $('applyOriginals')?.addEventListener('click', () =>
     applyEffectToCurrent(createOriginals, {
       medium: $('originalsMedium').value,
     })
   );
 }
+
+// ============================================================
+// Audio de referencia
+// ============================================================
+referenceInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  try {
+    const sharedCtx = ensureAudioContext();
+    const buffer = await importAudioFile(file, sharedCtx);
+
+    referenceBuffer = buffer;
+    const peakDb = measurePeakDb(buffer);
+    const rmsDb = measureRmsDb(buffer);
+    const lufs = await measureIntegratedLufs(buffer);
+    referenceMetrics = { peakDb, rmsDb, lufs };
+
+    referenceInfo.innerHTML =
+      `<b>${file.name}</b>\n` +
+      `Duración: ${buffer.duration.toFixed(2)} s · ` +
+      `Canales: ${buffer.numberOfChannels} · ` +
+      `SR: ${buffer.sampleRate} Hz\n` +
+      `Pico: <b>${formatDb(peakDb)}</b> · ` +
+      `RMS: <b>${formatDb(rmsDb)}</b> · ` +
+      `LUFS: <b>${formatLufs(lufs)}</b>`;
+
+    btnClearReference.disabled = false;
+    btnMatchRefPeak.disabled = false;
+    btnMatchRefLufs.disabled = false;
+  } catch (err) {
+    alert('No se pudo cargar la referencia: ' + err.message);
+    console.error(err);
+  }
+
+  referenceInput.value = '';
+});
+
+btnClearReference.addEventListener('click', () => {
+  referenceBuffer = null;
+  referenceMetrics = null;
+  referenceInfo.textContent = 'Sin referencia cargada';
+  btnClearReference.disabled = true;
+  btnMatchRefPeak.disabled = true;
+  btnMatchRefLufs.disabled = true;
+});
+
+btnMatchRefPeak.addEventListener('click', async () => {
+  if (!referenceMetrics || !audioBuffer) {
+    alert('Carga una referencia y un audio primero');
+    return;
+  }
+  await applyEffectToCurrent(normalizeToDb, { targetDb: referenceMetrics.peakDb });
+});
+
+btnMatchRefLufs.addEventListener('click', async () => {
+  if (!referenceMetrics || !audioBuffer) {
+    alert('Carga una referencia y un audio primero');
+    return;
+  }
+  await applyEffectToCurrent(normalizeToLufs, { targetLufs: referenceMetrics.lufs });
+});
 
 // ============================================================
 // Exportar pista activa
@@ -823,12 +1012,10 @@ btnExport.addEventListener('click', async () => {
 
   try {
     const data = await exportBuffer(audioBuffer, {
-      format,
-      sampleRate,
+      format, sampleRate,
       bitDepth: isLossy ? '16' : bitDepth,
       bitrate: 192,
     });
-
     const blob = new Blob([data], { type: mimeFor(format) });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -846,30 +1033,24 @@ btnExport.addEventListener('click', async () => {
 });
 
 // ============================================================
-// Exportar mezcla (todas las pistas)
+// Exportar mezcla
 // ============================================================
 btnMixExport?.addEventListener('click', async () => {
   if (tracks.length === 0) { alert('No hay pistas'); return; }
-
   btnMixExport.disabled = true;
   btnMixExport.textContent = '⏳ Mezclando...';
-
   try {
     const mixed = await getMixedBuffer();
     if (!mixed) { alert('No hay audio para mezclar'); return; }
-
     const format = exportFormat.value;
     const sampleRate = parseInt(exportSampleRate.value);
     const bitDepth = exportBitDepth.value;
     const isLossy = ['mp3', 'aac', 'ogg'].includes(format);
-
     const data = await exportBuffer(mixed, {
-      format,
-      sampleRate,
+      format, sampleRate,
       bitDepth: isLossy ? '16' : bitDepth,
       bitrate: 192,
     });
-
     const blob = new Blob([data], { type: mimeFor(format) });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -894,20 +1075,16 @@ function extFor(format) {
 }
 
 // ============================================================
-// Guardar / Cargar proyecto en IndexedDB
+// Guardar / Cargar proyecto
 // ============================================================
 const PROJECT_ID = 'current-project';
 
 btnSaveProject?.addEventListener('click', async () => {
   if (tracks.length === 0) { alert('No hay nada que guardar'); return; }
-
-  // Sincronizar buffer actual en la pista activa
   const current = getActiveTrack();
   if (current && audioBuffer) current.buffer = audioBuffer;
-
   btnSaveProject.disabled = true;
   btnSaveProject.textContent = '⏳ Guardando...';
-
   try {
     await saveProject(PROJECT_ID, tracks);
     btnSaveProject.textContent = '✅ Guardado';
@@ -924,32 +1101,28 @@ btnSaveProject?.addEventListener('click', async () => {
 btnLoadProject?.addEventListener('click', async () => {
   btnLoadProject.disabled = true;
   btnLoadProject.textContent = '⏳ Cargando...';
-
   try {
     const loadedTracks = await loadProject(PROJECT_ID);
     if (!loadedTracks || loadedTracks.length === 0) {
       alert('No hay proyecto guardado');
       return;
     }
-
     tracks = loadedTracks;
-    // Inicializar historial de cada pista
     tracks.forEach(t => {
       t._history = t.buffer ? [t.buffer] : [];
       t._historyIndex = t.buffer ? 0 : -1;
     });
-
     currentTrackId = tracks[0].id;
     audioBuffer = tracks[0].buffer;
     selection = { start: 0, end: 0 };
     invalidateMixCache();
-
     refreshAfterBufferChange();
     renderTracksList();
     btnPlay.disabled = false;
     btnStop.disabled = false;
     btnExport.disabled = false;
     btnReset.disabled = false;
+    updateStaticMeter();
   } catch (err) {
     alert('Error al cargar: ' + err.message);
     console.error(err);
@@ -982,7 +1155,6 @@ btnReset.addEventListener('click', () => {
   currentTrackId = null;
   selection = { start: 0, end: 0 };
   invalidateMixCache();
-
   drawWaveform();
   updateTimeDisplay();
   updateSelectionInfo();
@@ -994,6 +1166,7 @@ btnReset.addEventListener('click', () => {
   btnUndo.disabled = true;
   btnRedo.disabled = true;
   renderTracksList();
+  updateStaticMeter();
 });
 
 // ============================================================
@@ -1032,12 +1205,11 @@ function updateUIState() {
 }
 
 // ============================================================
-// Cortar selección (usado por Supr)
+// Cortar selección
 // ============================================================
 async function cutSelection() {
   if (!hasSelection()) return;
-  ensureAudioContext(); // garantiza audioCtx listo
-
+  ensureAudioContext();
   const sr = audioBuffer.sampleRate;
   const startSample = Math.floor(selection.start * sr);
   const endSample = Math.floor(selection.end * sr);
@@ -1058,6 +1230,7 @@ async function cutSelection() {
   pushHistory(audioBuffer);
   refreshAfterBufferChange();
   invalidateMixCache();
+  updateStaticMeter();
 }
 
 // ============================================================
@@ -1069,46 +1242,14 @@ document.addEventListener('keydown', (e) => {
 
   const ctrl = e.ctrlKey || e.metaKey;
 
-  // Espacio: Reproducir / Pausar
-  if (e.code === 'Space') {
-    e.preventDefault();
-    if (audioBuffer) btnPlay.click();
-  }
-
-  // Ctrl+Z: Deshacer
-  if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-    e.preventDefault();
-    undo();
-  }
-
-  // Ctrl+Y o Ctrl+Shift+Z: Rehacer
-  if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')) {
-    e.preventDefault();
-    redo();
-  }
-
-  // Ctrl+S: Exportar
-  if (ctrl && e.key.toLowerCase() === 's') {
-    e.preventDefault();
-    if (!btnExport.disabled) btnExport.click();
-  }
-
-  // Ctrl+O: Abrir archivo
-  if (ctrl && e.key.toLowerCase() === 'o') {
-    e.preventDefault();
-    fileInput.click();
-  }
-
-  // Supr: Eliminar selección (cortar)
-  if (e.key === 'Delete' && hasSelection()) {
-    e.preventDefault();
-    cutSelection();
-  }
+  if (e.code === 'Space') { e.preventDefault(); if (audioBuffer) btnPlay.click(); }
+  if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')) { e.preventDefault(); redo(); }
+  if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); if (!btnExport.disabled) btnExport.click(); }
+  if (ctrl && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.click(); }
+  if (e.key === 'Delete' && hasSelection()) { e.preventDefault(); cutSelection(); }
 });
 
-// ============================================================
-// Undo / Redo listeners
-// ============================================================
 btnUndo.addEventListener('click', undo);
 btnRedo.addEventListener('click', redo);
 
@@ -1119,9 +1260,10 @@ buildEffectsPanel();
 drawWaveform();
 updateUIState();
 renderTracksList();
+updateStaticMeter();
 
 // ============================================================
-// Service Worker (PWA offline + instalable)
+// Service Worker
 // ============================================================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
