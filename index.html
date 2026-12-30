@@ -26,12 +26,28 @@
   </header>
 
   <main>
+    <!-- 1) Forma de onda -->
     <canvas id="waveform" width="1400" height="240"></canvas>
+
+    <!-- 2) Barra de estado -->
     <div class="status-bar">
       <span id="timeDisplay">00:00.00 / 00:00.00</span>
       <span id="selectionInfo">Selección: ninguna</span>
     </div>
 
+    <!-- ✅ NUEVO: Panel multipista (va AQUÍ, entre status-bar y tabs) -->
+    <section class="tracks-panel">
+      <div class="tracks-header">
+        <h3>🎚️ Pistas</h3>
+        <button id="btnAddTrack" class="effect-btn">＋ Añadir pista</button>
+        <button id="btnMixExport" class="effect-btn">⬇ Exportar mezcla</button>
+        <button id="btnSaveProject" class="effect-btn">💾 Guardar proyecto</button>
+        <button id="btnLoadProject" class="effect-btn">📂 Cargar proyecto</button>
+      </div>
+      <div id="tracksList"></div>
+    </section>
+
+    <!-- 3) Pestañas de efectos -->
     <nav class="tabs">
       <button data-tab="doppler" class="tab active">Doppler</button>
       <button data-tab="dynamics" class="tab">Dynamics</button>
@@ -41,10 +57,16 @@
       <button data-tab="flanger" class="tab">Flanger</button>
       <button data-tab="stereo" class="tab">Estéreo</button>
       <button data-tab="volume" class="tab">Volumen</button>
+      <!-- ✅ NUEVAS pestañas (los 3 botones van AQUÍ) -->
+      <button data-tab="reverb" class="tab">Reverb</button>
+      <button data-tab="distortion" class="tab">Distorsión</button>
+      <button data-tab="originals" class="tab">Creación de originales</button>
     </nav>
 
+    <!-- 4) Panel de efectos: su contenido lo inyecta app.js, NO poner nada aquí -->
     <section id="effectsPanel" class="effects-panel"></section>
 
+    <!-- 5) Sección de exportación -->
     <section class="export-section">
       <h3>Exportar</h3>
       <div class="export-row">
@@ -76,8 +98,11 @@
     </section>
   </main>
 
+  <!-- ✅ NUEVOS scripts (el orden importa: app.js SIEMPRE al final) -->
   <script src="./codecs.js" type="module"></script>
   <script src="./effects.js" type="module"></script>
+  <script src="./advanced.js" type="module"></script>
+  <script src="./multitrack.js" type="module"></script>
   <script src="./app.js" type="module"></script>
 </body>
 </html>
